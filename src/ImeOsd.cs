@@ -1215,13 +1215,26 @@ namespace WinRustImeOsd
             _mutex = new Mutex(true, Names.Instance, out created);
             if (!created)
             {
-                // 已有实例在跑
-                try { using (EventWaitHandle ev = EventWaitHandle.OpenExisting(Names.Show)) ev.Set(); } catch { }
+                // 已有实例在跑：只有明确的 --test 才让它弹一次；普通重复启动保持安静（供守护任务轮询拉起）
+                if (test)
+                {
+                    try { using (EventWaitHandle ev = EventWaitHandle.OpenExisting(Names.Show)) ev.Set(); } catch { }
+                }
                 return 0;
             }
             Log.Init();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e)
+            {
+                Log.Write("ui-exception " + e.Exception.GetType().Name + ": " + e.Exception.Message);
+            };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
+            {
+                Exception ex = e.ExceptionObject as Exception;
+                Log.Write("fatal " + (ex != null ? ex.GetType().Name + ": " + ex.Message : "unknown") + " terminating=" + e.IsTerminating);
+            };
             using (OsdContext ctx = new OsdContext(test, debugHold, hold))
             {
                 Application.Run(ctx);
