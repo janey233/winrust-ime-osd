@@ -15,6 +15,7 @@ A WinRust mod plus a tiny helper (`winrust-ime-osd.exe`) that brings back the Wi
 2. Double-click `install.cmd` (or run `powershell -ExecutionPolicy Bypass -File install.ps1`).
    It compiles `winrust-ime-osd.exe` locally with the C# compiler that comes with Windows, copies it to `%LOCALAPPDATA%\WinRust\ime-osd\`, installs the mod to `%APPDATA%\WinRust\mods\ime-switch-osd.txt` and starts it.
 3. WinRust loads the mod at the next start (or right away if you enable **IME Switch Popup** in the mod store / search card). On every logon the mod starts the helper automatically.
+4. The installer also registers a per-user scheduled task **WinRust IME Popup Watchdog**: it starts the helper at logon and checks once a minute, relaunching it silently if it was closed or killed. Normal duplicate launches do not show the test card.
 
 ## Commands in WinRust search / mod store
 
@@ -42,6 +43,7 @@ A WinRust mod plus a tiny helper (`winrust-ime-osd.exe`) that brings back the Wi
 - A popup is only armed after the input method state stays changed for a moment without a foreground-window change; foreground changes update the baseline silently and a short quiet period after them also swallows layout settling, so switching windows never flashes the card. The old `show_window_switch` option has been removed.
 - For third-party IMEs (any TSF profile CLSID not in the built-in Microsoft list) the helper extracts the profile's icon from `IconFile` / `IconIndex` via `ExtractIconExW`, caches it, and draws it inside a small white circular badge with a dark ring anchored to the bottom-right corner of the language badge.
 - Draws a per-pixel transparent layered window (`UpdateLayeredWindow`) with fade in/out, placed inside the WinRust topbar.
+- Unexpected UI exceptions are appended to the log; the scheduled watchdog task restarts the helper within a minute if the process disappears.
 - Log: `%LOCALAPPDATA%\WinRust\ime-osd\osd.log`
 
 ## Build from source
