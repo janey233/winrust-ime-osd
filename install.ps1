@@ -25,6 +25,21 @@ if (-not (Test-Path -LiteralPath $iniDst)) {
     Copy-Item -LiteralPath (Join-Path $root 'mod\settings\ime-switch-osd.ini') -Destination $iniDst -Force
 }
 Start-Process -FilePath $exeDst
+
+# 守护任务：登录时启动，并每分钟检查一次（已在运行则静默退出），被结束后能自动拉起
+try {
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $action = New-ScheduledTaskAction -Execute $exeDst
+    $t1 = New-ScheduledTaskTrigger -AtLogOn -User $user
+    $t2 = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(1)) -RepetitionInterval (New-TimeSpan -Minutes 1)
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskName 'WinRust IME Popup Watchdog' -Action $action -Trigger @($t1, $t2) -Settings $settings -Principal $principal -Force | Out-Null
+    Write-Host '已注册守护任务：WinRust IME Popup Watchdog'
+} catch {
+    Write-Host "注册守护任务失败（可忽略）：$($_.Exception.Message)"
+}
+
 Write-Host "已安装：$exeDst"
 Write-Host "Mod：$(Join-Path $modDir 'ime-switch-osd.txt')"
 Write-Host "设置：$iniDst"
