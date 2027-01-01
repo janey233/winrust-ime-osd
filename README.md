@@ -1,22 +1,13 @@
 # IME Switch Popup for WinRust
 
-A WinRust mod plus a tiny helper (`winrust-ime-osd.exe`) that brings back the Windows input-method switch popup. WinRust replaces the taskbar, so the stock "中 / 英 / ENG" flyout that Windows shows when you press `Win+Space`, `Ctrl+Shift` or `Shift` is gone. This mod shows a small rounded card above the WinRust taskbar whenever the input method or its 中/英 mode changes.
+A WinRust mod plus a tiny helper (`winrust-ime-osd.exe`) that brings back the Windows input-method switch popup. WinRust replaces the taskbar, so the stock "中 / 英 / ENG" flyout that Windows shows when you press `Win+Space`, `Ctrl+Shift` or `Shift` is gone. This mod shows a small rounded card above the WinRust taskbar whenever the input method or its 中/英 mode changes. Switching windows (taskbar click, Alt+Tab, clicking another window) never pops the card.
 
 - Designed for Microsoft IMEs (Pinyin, Wubi, Bopomofo) and third-party IMEs such as Sogou (搜狗拼音), QQ Pinyin, Baidu Pinyin, WeChat Pinyin and Rime. Tested with Sogou Pinyin and the Microsoft IMEs; other installed TSF / IMM32 input methods use the same generic path.
 - Shows the real IME name (read from the Windows TSF registry, e.g. "搜狗拼音输入法") plus 中文模式 / 英文模式.
+- For third-party IMEs, a small round badge hangs on the bottom-right corner of the language icon and shows that IME's own icon (read from its TSF `IconFile` / `IconIndex` registration, so Sogou, QQ, Baidu, WeChat, Rime and others get their own icon without hard-coding).
 - Layouts such as English (US), Japanese, Korean and other keyboard layouts show a language badge (`ENG`, `あ`, `한`, ...).
 - Follows the WinRust taskbar: top, bottom, left or right, with a glass-like card matching the WinRust look.
 - No admin rights, no installer, no dependencies (uses the .NET Framework 4.x that ships with Windows).
-
-## Screenshots
-
-![Sogou Pinyin popup](screenshots/sogou.png)
-
-_Switching to Sogou Pinyin on a WinRust taskbar - the card sits right above the bar._
-
-| English (US) | Traditional Chinese |
-|---|---|
-| ![English](screenshots/english.png) | ![Traditional Chinese](screenshots/traditional-chinese.png) |
 
 ## Install
 
@@ -42,13 +33,14 @@ _Switching to Sogou Pinyin on a WinRust taskbar - the card sits right above the 
 | `size` | `100` | Card size in percent (60 - 220) |
 | `position` | `auto` | `auto` (follows the WinRust bar), `bottom`, `top`, `center` |
 | `offset` | `0` | Extra pixel offset towards the screen center |
-| `show_window_switch` | `off` | Also pop when switching to a window that uses another input method |
 | `show_ime_name` | `on` | Show the IME name on the card (off = only the language) |
 
 ## How it works
 
 - Polls the foreground window's keyboard layout (`GetKeyboardLayout`) and the IME 中/英 state (`WM_IME_CONTROL` -> `IMC_GETOPENSTATUS` / `IMC_GETCONVERSIONMODE`, which third-party IMEs answer through their IMM32-compatible IME window).
 - Reads the input method name from the current user's enabled input list (`HKCU\Control Panel\International\User Profile`) and the TSF registration (`HKLM\SOFTWARE\Microsoft\CTF\TIP\...\LanguageProfile`), so Sogou, QQ, Baidu, WeChat, Microsoft Pinyin and others are all named automatically, without hard-coding.
+- A popup is only armed after the input method state stays changed for a moment without a foreground-window change; foreground changes update the baseline silently and a short quiet period after them also swallows layout settling, so switching windows never flashes the card. The old `show_window_switch` option has been removed.
+- For third-party IMEs (any TSF profile CLSID not in the built-in Microsoft list) the helper extracts the profile's icon from `IconFile` / `IconIndex` via `ExtractIconExW`, caches it, and draws it inside a small white circular badge with a dark ring anchored to the bottom-right corner of the language badge.
 - Draws a per-pixel transparent layered window (`UpdateLayeredWindow`) with fade in/out, placed inside the WinRust topbar.
 - Log: `%LOCALAPPDATA%\WinRust\ime-osd\osd.log`
 

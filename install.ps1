@@ -1,4 +1,4 @@
-# 安装 WinRust Mod「IME Switch Popup」：复制程序与 Mod 文件到用户目录并启动（无需管理员权限）
+﻿# 安装 WinRust Mod「IME Switch Popup」：复制程序与 Mod 文件到用户目录并启动（无需管理员权限）
 # 如果 bin\winrust-ime-osd.exe 还不存在，会先用系统自带的 .NET Framework 编译器本地编译。
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path

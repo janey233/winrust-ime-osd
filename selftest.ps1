@@ -1,4 +1,4 @@
-# 自测：开一个测试窗口并借 AttachThreadInput 把它切成前台，然后向它发送 WM_INPUTLANGCHANGEREQUEST
+﻿# 自测：开一个测试窗口并借 AttachThreadInput 把它切成前台，然后向它发送 WM_INPUTLANGCHANGEREQUEST
 #（Win+Space 等切换输入法走的就是这条系统路径），验证 winrust-ime-osd 能检测到布局变化并弹出提示卡片。
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing

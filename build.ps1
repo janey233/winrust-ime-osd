@@ -1,4 +1,4 @@
-# 编译 winrust-ime-osd.exe（使用 Windows 自带的 .NET Framework 4.x C# 编译器，无需安装 SDK）
+﻿# 编译 winrust-ime-osd.exe（使用 Windows 自带的 .NET Framework 4.x C# 编译器，无需安装 SDK）
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

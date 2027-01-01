@@ -71,6 +71,9 @@ namespace WinRustImeOsd
         public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string windowTitle);
         [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
         public static extern int SHLoadIndirectString(string source, StringBuilder output, int cchOut, IntPtr reserved);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern uint ExtractIconExW(string lpszFile, int nIconIndex, out IntPtr phiconLarge, out IntPtr phiconSmall, uint nIcons);
+        [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
     }
 
     // ---------------- 配置 ----------------
@@ -81,7 +84,6 @@ namespace WinRustImeOsd
         public int Size = 100;
         public string Position = "auto";   // auto | bottom | top | center
         public int Offset = 0;
-        public bool ShowWindowSwitch = false;
         public bool ShowImeName = true;
 
         public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"WinRust\mods\settings"); } }
@@ -105,8 +107,7 @@ namespace WinRustImeOsd
             "# 在默认位置基础上额外偏移的像素，正数更靠屏幕中间，负数更靠边缘\r\n" +
             "offset = 0\r\n" +
             "\r\n" +
-            "# 切换到别的窗口时，如果那个窗口的输入法不一样，是否也弹一次：on / off\r\n" +
-            "show_window_switch = off\r\n" +
+            "# 切换窗口（任务栏、Alt+Tab、点击其他窗口）始终不会弹出本提示\r\n" +
             "\r\n" +
             "# 在卡片上显示输入法名称（如 搜狗拼音输入法、微软拼音），关闭后只显示语言：on / off\r\n" +
             "show_ime_name = on\r\n";
@@ -139,7 +140,6 @@ namespace WinRustImeOsd
                     else if (k == "size") { if (int.TryParse(v, out n)) c.Size = Math.Max(60, Math.Min(220, n)); }
                     else if (k == "offset") { if (int.TryParse(v, out n)) c.Offset = Math.Max(-400, Math.Min(400, n)); }
                     else if (k == "position") c.Position = v.ToLowerInvariant();
-                    else if (k == "show_window_switch") c.ShowWindowSwitch = (v == "on" || v == "1" || v == "true" || v == "yes");
                     else if (k == "show_ime_name") c.ShowImeName = (v == "on" || v == "1" || v == "true" || v == "yes");
                 }
             }
@@ -184,16 +184,56 @@ namespace WinRustImeOsd
         public string Sub;
         public Color ColorTop;
         public Color ColorBottom;
+        public ImeProfile Ime;
+    }
+
+    // ---------------- 已启用的输入法档案（名称、图标、是否第三方） ----------------
+    class ImeProfile
+    {
+        public string Name;
+        public string Clsid;
+        public string ProfileGuid;
+        public int LangId;
+        public string IconFile;
+        public int IconIndex;
+        public bool IsThirdParty;
     }
 
     // ---------------- 输入法名称（支持所有已安装的 TSF 输入法：微软拼音、搜狗、QQ、百度等） ----------------
-    static class TipNames
+    static class ImeCatalog
     {
-        static readonly Dictionary<int, string> Cache = new Dictionary<int, string>();
+        static readonly Dictionary<int, ImeProfile> Cache = new Dictionary<int, ImeProfile>();
         static readonly Dictionary<int, long> Stamp = new Dictionary<int, long>();
 
-        /// <summary>返回该语言下当前唯一启用的中文输入法名称；未安装/同时启用多个导致无法确定时返回 null。</summary>
-        public static string Find(int langId)
+        // Windows 自带的 TSF 输入法 / 键盘布局的 CLSID；不在表里的都按第三方输入法处理
+        static readonly HashSet<string> BuiltIn = new HashSet<string>(new string[]
+        {
+            "81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e", // Microsoft Pinyin
+            "6a498709-e00b-4c45-a018-8f9e4081ae40", // Microsoft Wubi
+            "531fdebf-9b4c-4a43-a2aa-960e8fcdc732", // Microsoft Changjie / Quick
+            "b115690a-ea02-48d5-a231-e3578d2fdf80", // Microsoft Bopomofo
+            "03b5835f-f03c-411b-9ce2-aa23e1171e36", // Microsoft Japanese IME
+            "a028ae76-01b1-46c2-99c4-acd9858ae02f", // Microsoft Korean IME
+            "a1e2b86b-924a-4d43-80f6-8a820df7190f", // Microsoft Old Hangul
+            "e429b25a-e5d3-4d1f-9be3-0c608477e3a1", // TableTextService
+            "8613e14c-d0c0-4161-ac0f-1dd2563286bc", // Tablet PC Correction
+            "f25e9f57-2fc8-4eb3-a41a-cce5f08541e6", // Tablet PC Text Insertion
+            "7c472071-36a7-4709-88cc-859513e583a9", // TableTextService (Amharic)
+            "81ea0a17-aa39-455b-ba20-ea79a8f98966", // Indic phonetic IMEs
+            "c2cb2cf0-af47-413e-9780-8bc3a3c16068", // Vietnamese IME
+            "fa445657-9379-11d6-b41a-00065b83ee53", // Ink Correction
+            "dcbd6fa8-032f-11d3-b5b1-00c04fc324a1", // Speech Recognition
+            "0000897b-83df-4b96-be07-0fb58b01c4a4",
+            "07eb03d6-b001-41df-9192-bf9b841ee71f",
+            "78cb5b0e-26ed-4fcc-854c-77e8f3d1aa80",
+            "ae6be008-07fb-400d-8beb-337a64f7051f",
+            "c1ee01f2-b3b6-4a6a-9ddd-e988c088ec82",
+            "cc43af26-60c3-4612-b58d-27a07a40e90b",
+            "f89e9e58-bd2f-4008-9ac2-0f816c09f4ee"
+        });
+
+        /// <summary>返回该语言下当前唯一启用的输入法档案；未安装/同时启用多个导致无法确定时返回 null。</summary>
+        public static ImeProfile Find(int langId)
         {
             long now = Environment.TickCount;
             lock (Cache)
@@ -204,17 +244,17 @@ namespace WinRustImeOsd
                     long age = unchecked(now - stamp);
                     if (age >= 0 && age < 30000)
                     {
-                        string hit;
+                        ImeProfile hit;
                         return Cache.TryGetValue(langId, out hit) ? hit : null;
                     }
                 }
             }
-            string name = Resolve(langId);
-            lock (Cache) { Cache[langId] = name; Stamp[langId] = now; }
-            return name;
+            ImeProfile profile = Resolve(langId);
+            lock (Cache) { Cache[langId] = profile; Stamp[langId] = now; }
+            return profile;
         }
 
-        static string Resolve(int langId)
+        static ImeProfile Resolve(int langId)
         {
             try
             {
@@ -250,16 +290,17 @@ namespace WinRustImeOsd
                     }
                 }
                 if (count != 1 || clsid == null || profile == null) return null;
-                return ReadDescription(clsid, langId, profile);
+                return ReadProfile(clsid, langId, profile);
             }
             catch { return null; }
         }
 
-        static string ReadDescription(string clsid, int langId, string profile)
+        static ImeProfile ReadProfile(string clsid, int langId, string profile)
         {
-            // TSF 注册表：HKLM（或 HKCU）\SOFTWARE\Microsoft\CTF\TIP\{CLSID}\LanguageProfile\0x00000804\{GUID} 的 Description
+            // TSF 注册表：HKLM（或 HKCU）\SOFTWARE\Microsoft\CTF\TIP\{CLSID}\LanguageProfile\0x00000804\{GUID}
             string regPath = string.Format(@"SOFTWARE\Microsoft\CTF\TIP\{{{0}}}\LanguageProfile\0x{1:X8}\{{{2}}}", clsid, langId, profile);
             RegistryKey[] roots = new RegistryKey[] { Registry.CurrentUser, Registry.LocalMachine };
+            ImeProfile info = null;
             foreach (RegistryKey root in roots)
             {
                 try
@@ -267,13 +308,38 @@ namespace WinRustImeOsd
                     using (RegistryKey k = root.OpenSubKey(regPath))
                     {
                         if (k == null) continue;
-                        string desc = Normalize(k.GetValue("Description") as string);
-                        if (desc != null) return desc;
+                        if (info == null)
+                        {
+                            info = new ImeProfile();
+                            info.Clsid = NormalizeGuid(clsid);
+                            info.ProfileGuid = NormalizeGuid(profile);
+                            info.LangId = langId;
+                            info.IsThirdParty = !BuiltIn.Contains(info.Clsid);
+                        }
+                        if (info.Name == null) info.Name = Normalize(k.GetValue("Description") as string);
+                        if (string.IsNullOrEmpty(info.IconFile))
+                        {
+                            string icon = k.GetValue("IconFile") as string;
+                            if (icon != null)
+                            {
+                                icon = Environment.ExpandEnvironmentVariables(icon.Trim().Trim('"'));
+                                if (icon.StartsWith("@", StringComparison.Ordinal)) icon = icon.Substring(1);
+                                if (icon.Length > 0 && icon.IndexOf('%') < 0) info.IconFile = icon;
+                            }
+                            object idx = k.GetValue("IconIndex");
+                            int n;
+                            if (idx != null && int.TryParse(Convert.ToString(idx), out n)) info.IconIndex = n;
+                        }
                     }
                 }
                 catch { }
             }
-            return null;
+            return info;
+        }
+
+        static string NormalizeGuid(string s)
+        {
+            return (s ?? "").Trim().Trim('{', '}').ToLowerInvariant();
         }
 
         static string Normalize(string desc)
@@ -300,6 +366,72 @@ namespace WinRustImeOsd
         }
     }
 
+    // ---------------- 第三方输入法图标（从 TSF 注册的 IconFile / IconIndex 提取并缓存） ----------------
+    static class ImeIcons
+    {
+        static readonly Dictionary<string, Bitmap> Cache = new Dictionary<string, Bitmap>();
+        static readonly Dictionary<string, long> Failed = new Dictionary<string, long>();
+
+        public static Bitmap Get(ImeProfile profile)
+        {
+            if (profile == null || !profile.IsThirdParty || string.IsNullOrEmpty(profile.IconFile)) return null;
+            string key = profile.Clsid + "|" + profile.IconFile + "|" + profile.IconIndex;
+            long now = Environment.TickCount;
+            lock (Cache)
+            {
+                Bitmap hit;
+                if (Cache.TryGetValue(key, out hit)) return hit;
+                long stamp;
+                if (Failed.TryGetValue(key, out stamp))
+                {
+                    long age = unchecked(now - stamp);
+                    if (age >= 0 && age < 30000) return null;
+                }
+            }
+            Bitmap bmp = Extract(profile.IconFile, profile.IconIndex);
+            lock (Cache)
+            {
+                if (bmp != null) { Cache[key] = bmp; Failed.Remove(key); }
+                else Failed[key] = now;
+            }
+            return bmp;
+        }
+
+        static Bitmap Extract(string file, int index)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(file) || !File.Exists(file)) return null;
+                Bitmap bmp = ExtractAt(file, index);
+                if (bmp == null && index != 0) bmp = ExtractAt(file, 0);
+                return bmp;
+            }
+            catch { return null; }
+        }
+
+        static Bitmap ExtractAt(string file, int index)
+        {
+            IntPtr large = IntPtr.Zero, small = IntPtr.Zero;
+            try
+            {
+                uint n = Native.ExtractIconExW(file, index, out large, out small, 1);
+                if (large == IntPtr.Zero)
+                {
+                    if (small == IntPtr.Zero) return null;
+                    large = small;
+                    small = IntPtr.Zero;
+                }
+                using (Icon ic = Icon.FromHandle(large))
+                    return ic.ToBitmap();
+            }
+            finally
+            {
+                if (large != IntPtr.Zero) Native.DestroyIcon(large);
+                if (small != IntPtr.Zero) Native.DestroyIcon(small);
+            }
+        }
+    }
+
     static class ImeInfo
     {
         static bool HasCjk(string s)
@@ -317,14 +449,16 @@ namespace WinRustImeOsd
             string cultureName = "";
             try { cultureName = new CultureInfo(langId).DisplayName; } catch { }
             if (string.IsNullOrEmpty(cultureName)) cultureName = "输入法";
+            ImeProfile prof = ImeCatalog.Find(langId);
 
             if (primary == 0x04) // 中文
             {
                 bool native = mode != 0; // 未知时按中文态显示
-                string imeName = showImeName ? TipNames.Find(langId) : null;
+                string imeName = (prof != null && prof.Name != null && showImeName) ? prof.Name : null;
                 string modeText = native ? "中文模式" : "英文模式";
                 LayoutTexts t = new LayoutTexts();
                 t.Glyph = native ? "中" : "英";
+                t.Ime = prof;
                 if (imeName != null && HasCjk(imeName))
                 {
                     // 第三方或系统中文输入法：标题直接显示输入法名字（如 搜狗拼音输入法）
@@ -340,8 +474,8 @@ namespace WinRustImeOsd
                 t.ColorBottom = native ? Color.FromArgb(255, 42, 102, 228) : Color.FromArgb(255, 70, 83, 102);
                 return t;
             }
-            if (primary == 0x11) return Other("あ", cultureName, "日文输入", Color.FromArgb(255, 141, 124, 255), Color.FromArgb(255, 92, 72, 220));
-            if (primary == 0x12) return Other("한", cultureName, "韩文输入", Color.FromArgb(255, 141, 124, 255), Color.FromArgb(255, 92, 72, 220));
+            if (primary == 0x11) { LayoutTexts t = Other("あ", cultureName, "日文输入", Color.FromArgb(255, 141, 124, 255), Color.FromArgb(255, 92, 72, 220)); if (prof != null && prof.IsThirdParty) t.Ime = prof; return t; }
+            if (primary == 0x12) { LayoutTexts t = Other("한", cultureName, "韩文输入", Color.FromArgb(255, 141, 124, 255), Color.FromArgb(255, 92, 72, 220)); if (prof != null && prof.IsThirdParty) t.Ime = prof; return t; }
 
             string code = "A";
             if (primary == 0x09) code = "ENG";
@@ -354,7 +488,9 @@ namespace WinRustImeOsd
                 }
                 catch { }
             }
-            return Other(code, cultureName, "键盘布局", Color.FromArgb(255, 110, 124, 146), Color.FromArgb(255, 66, 79, 100));
+            LayoutTexts other = Other(code, cultureName, "键盘布局", Color.FromArgb(255, 110, 124, 146), Color.FromArgb(255, 66, 79, 100));
+            if (prof != null && prof.IsThirdParty) other.Ime = prof;
+            return other;
         }
 
         static LayoutTexts Other(string glyph, string title, string sub, Color top, Color bottom)
@@ -516,10 +652,17 @@ namespace WinRustImeOsd
                     lt.ColorTop, lt.ColorBottom, 90f))
                     g.FillPath(bg, path);
 
+                // 第三方输入法：在语言图标右下角挂一个小圆，显示该输入法自己的图标
+                Bitmap imeIcon = (lt.Ime != null && lt.Ime.IsThirdParty) ? ImeIcons.Get(lt.Ime) : null;
+                RectangleF glyphRect = badge;
+                if (imeIcon != null) glyphRect.Offset(-2f * s, -2f * s);
+
                 using (Font fG = new Font(family, glyphPx, FontStyle.Bold, GraphicsUnit.Pixel))
                 using (SolidBrush white = new SolidBrush(Color.FromArgb(255, 255, 255, 255)))
                 using (StringFormat sfC = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-                    g.DrawString(lt.Glyph, fG, white, badge, sfC);
+                    g.DrawString(lt.Glyph, fG, white, glyphRect, sfC);
+
+                if (imeIcon != null) DrawImeBadge(g, badge, imeIcon, s);
 
                 // 右侧两行文字
                 float textX = shadowPad + padX + box + gapX;
@@ -536,6 +679,37 @@ namespace WinRustImeOsd
                 }
             }
             return bmp;
+        }
+
+        /// <summary>在语言徽标右下角画一个挂靠的小圆徽章，里面是第三方输入法自己的图标。</summary>
+        static void DrawImeBadge(Graphics g, RectangleF badge, Bitmap icon, float s)
+        {
+            float d = 25f * s;
+            float cx = badge.Right - 2.5f * s;
+            float cy = badge.Bottom - 2.5f * s;
+            RectangleF outer = new RectangleF(cx - d / 2f, cy - d / 2f, d, d);
+            RectangleF ring = RectangleF.Inflate(outer, 2.2f * s, 2.2f * s);
+
+            using (SolidBrush ringBrush = new SolidBrush(Color.FromArgb(255, 25, 28, 37)))
+                g.FillEllipse(ringBrush, ring);
+            using (SolidBrush back = new SolidBrush(Color.FromArgb(255, 247, 249, 253)))
+                g.FillEllipse(back, outer);
+
+            using (GraphicsPath clip = new GraphicsPath())
+            {
+                clip.AddEllipse(outer);
+                GraphicsState state = g.Save();
+                try
+                {
+                    g.SetClip(clip, CombineMode.Intersect);
+                    float inset = 2.6f * s;
+                    g.DrawImage(icon, RectangleF.Inflate(outer, -inset, -inset));
+                }
+                finally { g.Restore(state); }
+            }
+
+            using (Pen rim = new Pen(Color.FromArgb(150, 255, 255, 255), Math.Max(1f, 1f * s)))
+                g.DrawEllipse(rim, outer);
         }
     }
 
@@ -724,10 +898,18 @@ namespace WinRustImeOsd
         readonly bool _debugHold;
         readonly int _holdOverride;
 
+        const long WindowSwitchQuietMs = 350;
+        const long ImeSettleMs = 140;
+
         bool _inited;
         IntPtr _prevHkl, _prevFg;
         int _prevMode;
         long _lastFgChange;
+        bool _pending;
+        IntPtr _pendFg, _pendHkl;
+        int _pendMode;
+        long _pendSince;
+        string _pendWhy;
 
         public OsdContext(bool testOnStart, bool debugHold, int holdOverride)
         {
@@ -805,30 +987,51 @@ namespace WinRustImeOsd
                 Log.Write("initial hkl=0x" + hkl.ToInt64().ToString("X8") + " mode=" + mode);
                 return;
             }
+
+            // 切换窗口：只更新基线，永远不弹提示（任务栏点击、Alt+Tab、点击其他窗口都走这里）
             if (fg != _prevFg)
             {
-                bool layoutChanged = (hkl != _prevHkl);
+                bool layoutChanged = (hkl != _prevHkl) || (mode != _prevMode);
                 _prevFg = fg; _prevHkl = hkl; _prevMode = mode; _lastFgChange = now;
+                _pending = false;
                 if (layoutChanged)
+                    Log.Write("skip hkl=0x" + hkl.ToInt64().ToString("X8") + " mode=" + mode + " reason=window-switch");
+                return;
+            }
+
+            // 切窗口后的静默期：给新窗口的输入法状态留出稳定时间，期间的变化同样不弹
+            if (now - _lastFgChange < WindowSwitchQuietMs)
+            {
+                if (hkl != _prevHkl || mode != _prevMode)
                 {
-                    Cfg cfg = Cfg.Load();
-                    if (cfg.ShowWindowSwitch) ShowFor(fg, hkl, mode, "window");
-                    else Log.Write("skip hkl=0x" + hkl.ToInt64().ToString("X8") + " reason=window-switch");
+                    _prevHkl = hkl; _prevMode = mode;
+                    _pending = false;
+                    Log.Write("skip hkl=0x" + hkl.ToInt64().ToString("X8") + " mode=" + mode + " reason=window-switch-settle");
                 }
                 return;
             }
+
+            // 输入法变化先挂起一个很短的确认窗口：如果马上就要切窗口，这次变化会被取消，不弹
             if (hkl != _prevHkl || mode != _prevMode)
             {
-                bool recent = (now - _lastFgChange) < 350;
                 IntPtr oldHkl = _prevHkl; int oldMode = _prevMode;
                 _prevHkl = hkl; _prevMode = mode;
-                if (!recent)
+                _pending = true; _pendFg = fg; _pendHkl = hkl; _pendMode = mode; _pendSince = now;
+                _pendWhy = "switch hkl 0x" + oldHkl.ToInt64().ToString("X8") + "->0x" + hkl.ToInt64().ToString("X8") + " mode " + oldMode + "->" + mode;
+                return;
+            }
+
+            if (_pending)
+            {
+                if (fg != _pendFg || hkl != _pendHkl || mode != _pendMode)
                 {
-                    ShowFor(fg, hkl, mode, "switch hkl 0x" + oldHkl.ToInt64().ToString("X8") + "->0x" + hkl.ToInt64().ToString("X8") + " mode " + oldMode + "->" + mode);
+                    _pending = false;
+                    return;
                 }
-                else
+                if (now - _pendSince >= ImeSettleMs)
                 {
-                    Log.Write("skip hkl=0x" + hkl.ToInt64().ToString("X8") + " reason=right-after-window-switch");
+                    _pending = false;
+                    ShowFor(fg, hkl, mode, _pendWhy);
                 }
             }
         }
@@ -846,6 +1049,7 @@ namespace WinRustImeOsd
                 hkl = Native.GetKeyboardLayout(0);
                 mode = -1;
             }
+            _pending = false;
             ShowFor(fg, hkl, mode, manual ? "manual" : "poll");
             if (!manual)
             {
@@ -863,6 +1067,7 @@ namespace WinRustImeOsd
             try
             {
                 Cfg cfg = Cfg.Load();
+                if (!cfg.Enabled) { Log.Write("skip reason=disabled"); return; }
                 float scale = ImeInfo.DpiScaleFor(fg != IntPtr.Zero ? fg : _anchor.Handle);
                 LayoutTexts lt = ImeInfo.Describe(hkl, mode, cfg.ShowImeName);
                 int shadow;
